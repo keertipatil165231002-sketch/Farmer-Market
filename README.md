@@ -2,7 +2,7 @@
 
 A full-stack bilingual (English & Kannada) agricultural marketplace and APMC market price information system built for Karnataka, India.
 
-> **Runtime Note:** In this Node.js execution environment (Node v22), Java 17 and Maven are not pre-installed, so the live application runs as a single-command full-stack Express + SQLite (`node:sqlite`) + BCrypt + React + Chart.js web application on port `3000`. Every feature, role, database table, Haversine distance filter, Chart.js comparison, and Kannada translation runs live against a real persistent SQLite database (`./data/farmer_market.db`).
+> **Runtime Note:** In this Node.js execution environment (Node v22), Java 17 and Maven are not pre-installed, so the live application runs as a single-command full-stack Express + `@libsql/client` (Turso Cloud or local SQLite fallback) + BCrypt + React + Chart.js web application on port `3000`. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to persist all data in Turso cloud; if `TURSO_DATABASE_URL` is unset, it automatically falls back to `./data/farmer_market.db`.
 
 ---
 
@@ -23,14 +23,15 @@ A full-stack bilingual (English & Kannada) agricultural marketplace and APMC mar
 ## Prerequisites & One-Command Run Steps
 
 ### Prerequisites
-- **Node.js 22+** (uses built-in `node:sqlite`)
+- **Node.js 20+**
 - **npm**
+- *(Optional for cloud persistence)* `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in environment / `.env`
 
 ### Run Locally (One Command)
 ```bash
 npm install && npm run dev
 ```
-The server automatically initializes `./data/farmer_market.db`, seeds all Karnataka data on first boot, and serves the app at **http://localhost:3000**.
+The server automatically initializes tables and seeds all Karnataka data in Turso (when `TURSO_DATABASE_URL` is set) or falls back to `./data/farmer_market.db`, serving the app at **http://localhost:3000**.
 
 ### Production Build & Start
 ```bash

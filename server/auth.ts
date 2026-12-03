@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { db } from './db.ts';
+import { executeSql, queryOne } from './db.ts';
 import type { SafeUser, UserRecord, UserRole } from './types.ts';
 
 export const SESSION_COOKIE_NAME = 'fm_session';
@@ -13,7 +13,7 @@ export interface AuthenticatedRequest extends Request {
 
 export function toSafeUser(row: UserRecord): SafeUser {
   return {
-    id: row.id,
+    id: Number(row.id),
     name: row.name,
     email: row.email,
     role: row.role,
@@ -39,21 +39,23 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return result;
 }
 
-export function createSession(userId: number): string {
+export async function createSession(userId: number): Promise<string> {
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, userId, expiresAt);
+  await executeSql('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)', [
+    token,
+    userId,
+    expiresAt,
+  ]);
   return token;
 }
 
-export function deleteSession(token: string): void {
-  db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+export async function deleteSession(token: string): Promise<void> {
+  await executeSql('DELETE FROM sessions WHERE token = ?', [token]);
 }
 
 export function setSessionCookie(res: Response, token: string): void {
   const maxAge = SESSION_TTL_DAYS * 24 * 60 * 60;
-  // HttpOnly + Secure + SameSite=None + Partitioned works inside cross-origin HTTPS iframes;
-  // localhost HTTP clients also accept Bearer token fallback.
   res.setHeader(
     'Set-Cookie',
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
@@ -80,25 +82,32 @@ export function extractToken(req: Request): { token: string | null; source: 'bea
   return { token: null, source: null };
 }
 
-export function attachUser(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
-  const { token, source } = extractToken(req);
-  if (!token) {
-    return next();
-  }
+export async function attachUser(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const { token, source } = extractToken(req);
+    if (!token) {
+      return next();
+    }
 
-  const row = db
-    .prepare(
+    const row = await queryOne<UserRecord>(
       `SELECT u.* FROM sessions s
        JOIN users u ON u.id = s.user_id
-       WHERE s.token = ? AND s.expires_at > datetime('now') AND u.active = 1`
-    )
-    .get(token) as unknown as UserRecord | undefined;
+       WHERE s.token = ? AND s.expires_at > datetime('now') AND u.active = 1`,
+      [token]
+    );
 
-  if (row) {
-    req.user = toSafeUser(row);
-    req.authSource = source || undefined;
+    if (row) {
+      req.user = toSafeUser(row);
+      req.authSource = source || undefined;
+    }
+    next();
+  } catch (err) {
+    next(err);
   }
-  next();
 }
 
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {

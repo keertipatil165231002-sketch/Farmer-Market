@@ -1,100 +1,130 @@
+import 'dotenv/config';
 import fs from 'fs';
 import path from 'path';
-import { DatabaseSync } from 'node:sqlite';
+import { createClient, type Client, type InValue, type ResultSet } from '@libsql/client';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+const tursoAuthToken = process.env.TURSO_AUTH_TOKEN?.trim();
+
+export const isTurso = Boolean(tursoUrl);
+
+let dbUrl: string;
+if (tursoUrl) {
+  dbUrl = tursoUrl;
+} else {
+  const DATA_DIR = path.resolve(process.cwd(), 'data');
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  dbUrl = `file:${path.join(DATA_DIR, 'farmer_market.db')}`;
 }
 
-const DB_PATH = path.join(DATA_DIR, 'farmer_market.db');
+export const db: Client = createClient({
+  url: dbUrl,
+  ...(tursoAuthToken ? { authToken: tursoAuthToken } : {}),
+});
 
-export const db = new DatabaseSync(DB_PATH);
+export async function queryAll<T>(sql: string, args: InValue[] = []): Promise<T[]> {
+  const res = await db.execute({ sql, args });
+  return res.rows as unknown as T[];
+}
 
-// Enable WAL mode & foreign key enforcement for reliable concurrent reads/writes
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
+export async function queryOne<T>(sql: string, args: InValue[] = []): Promise<T | undefined> {
+  const res = await db.execute({ sql, args });
+  return res.rows[0] as unknown as T | undefined;
+}
 
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('FARMER', 'CUSTOMER', 'ADMIN')),
-    phone TEXT NOT NULL,
-    district TEXT NOT NULL,
-    village TEXT NOT NULL DEFAULT '',
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
+export async function executeSql(sql: string, args: InValue[] = []): Promise<ResultSet> {
+  return db.execute({ sql, args });
+}
 
-  CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expires_at TEXT NOT NULL
-  );
+export async function initDatabase(): Promise<void> {
+  if (!isTurso) {
+    await db.execute('PRAGMA journal_mode = WAL;');
+  }
+  await db.execute('PRAGMA foreign_keys = ON;');
 
-  CREATE TABLE IF NOT EXISTS crops (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    farmer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    crop_name TEXT NOT NULL,
-    crop_name_kn TEXT NOT NULL DEFAULT '',
-    category TEXT NOT NULL CHECK(category IN ('Vegetables', 'Fruits', 'Grains & Millets', 'Pulses', 'Spices & Coffee', 'Oilseeds')),
-    quantity REAL NOT NULL,
-    unit TEXT NOT NULL CHECK(unit IN ('kg', 'quintal', 'dozen', 'bundle', 'crate')),
-    price REAL NOT NULL,
-    district TEXT NOT NULL,
-    village TEXT NOT NULL,
-    latitude REAL NOT NULL,
-    longitude REAL NOT NULL,
-    harvest_date TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('AVAILABLE', 'LOW_STOCK', 'SOLD_OUT')) DEFAULT 'AVAILABLE',
-    description TEXT NOT NULL DEFAULT '',
-    image_url TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
+  await db.executeMultiple(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('FARMER', 'CUSTOMER', 'ADMIN')),
+      phone TEXT NOT NULL,
+      district TEXT NOT NULL,
+      village TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
 
-  CREATE TABLE IF NOT EXISTS markets (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    name_kn TEXT NOT NULL DEFAULT '',
-    address TEXT NOT NULL,
-    district TEXT NOT NULL,
-    market_days TEXT NOT NULL,
-    hours TEXT NOT NULL,
-    phone TEXT NOT NULL,
-    latitude REAL NOT NULL,
-    longitude REAL NOT NULL,
-    maps_url TEXT NOT NULL
-  );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL
+    );
 
-  CREATE TABLE IF NOT EXISTS market_prices (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    market_id INTEGER NOT NULL REFERENCES markets(id) ON DELETE CASCADE,
-    crop_name TEXT NOT NULL,
-    category TEXT NOT NULL,
-    min_price REAL NOT NULL,
-    max_price REAL NOT NULL,
-    modal_price REAL NOT NULL,
-    unit TEXT NOT NULL DEFAULT 'kg',
-    recorded_date TEXT NOT NULL
-  );
+    CREATE TABLE IF NOT EXISTS crops (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      farmer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      crop_name TEXT NOT NULL,
+      crop_name_kn TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL CHECK(category IN ('Vegetables', 'Fruits', 'Grains & Millets', 'Pulses', 'Spices & Coffee', 'Oilseeds')),
+      quantity REAL NOT NULL,
+      unit TEXT NOT NULL CHECK(unit IN ('kg', 'quintal', 'dozen', 'bundle', 'crate')),
+      price REAL NOT NULL,
+      district TEXT NOT NULL,
+      village TEXT NOT NULL,
+      latitude REAL NOT NULL,
+      longitude REAL NOT NULL,
+      harvest_date TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('AVAILABLE', 'LOW_STOCK', 'SOLD_OUT')) DEFAULT 'AVAILABLE',
+      description TEXT NOT NULL DEFAULT '',
+      image_url TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
 
-  CREATE TABLE IF NOT EXISTS favourites (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    customer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    crop_id INTEGER NOT NULL REFERENCES crops(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(customer_id, crop_id)
-  );
+    CREATE TABLE IF NOT EXISTS markets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      name_kn TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL,
+      district TEXT NOT NULL,
+      market_days TEXT NOT NULL,
+      hours TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      latitude REAL NOT NULL,
+      longitude REAL NOT NULL,
+      maps_url TEXT NOT NULL
+    );
 
-  CREATE INDEX IF NOT EXISTS idx_crops_district ON crops(district);
-  CREATE INDEX IF NOT EXISTS idx_crops_category ON crops(category);
-  CREATE INDEX IF NOT EXISTS idx_crops_farmer ON crops(farmer_id);
-  CREATE INDEX IF NOT EXISTS idx_prices_crop ON market_prices(crop_name);
-  CREATE INDEX IF NOT EXISTS idx_prices_market ON market_prices(market_id);
-`);
+    CREATE TABLE IF NOT EXISTS market_prices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      market_id INTEGER NOT NULL REFERENCES markets(id) ON DELETE CASCADE,
+      crop_name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      min_price REAL NOT NULL,
+      max_price REAL NOT NULL,
+      modal_price REAL NOT NULL,
+      unit TEXT NOT NULL DEFAULT 'kg',
+      recorded_date TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS favourites (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      crop_id INTEGER NOT NULL REFERENCES crops(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(customer_id, crop_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_crops_district ON crops(district);
+    CREATE INDEX IF NOT EXISTS idx_crops_category ON crops(category);
+    CREATE INDEX IF NOT EXISTS idx_crops_farmer ON crops(farmer_id);
+    CREATE INDEX IF NOT EXISTS idx_prices_crop ON market_prices(crop_name);
+    CREATE INDEX IF NOT EXISTS idx_prices_market ON market_prices(market_id);
+  `);
+}
 
 export const KARNATAKA_DISTRICTS: Record<string, { lat: number; lng: number }> = {
   'Bengaluru Rural': { lat: 13.2846, lng: 77.6078 },

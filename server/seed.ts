@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
-import { db, KARNATAKA_DISTRICTS } from './db.ts';
+import type { InStatement } from '@libsql/client';
+import { db, executeSql, KARNATAKA_DISTRICTS, queryOne } from './db.ts';
 
 const IMAGE_BY_CATEGORY: Record<string, string> = {
   Vegetables: '/src/assets/images/crop_vegetables_1796297697387.jpg',
@@ -14,34 +15,33 @@ export function getImageForCategory(category: string): string {
   return IMAGE_BY_CATEGORY[category] || '/src/assets/images/crop_vegetables_1796297697387.jpg';
 }
 
-export function seedDatabaseIfEmpty(): void {
-  const userCountRow = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
-  if (userCountRow.count > 0) {
+export async function seedDatabaseIfEmpty(): Promise<void> {
+  const userCountRow = await queryOne<{ count: number }>('SELECT COUNT(*) as count FROM users');
+  if (Number(userCountRow?.count ?? 0) > 0) {
     return;
   }
 
-  const insertUser = db.prepare(`
+  const insertUserSql = `
     INSERT INTO users (name, email, password_hash, role, phone, district, village, active)
     VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-  `);
+  `;
 
   const adminHash = bcrypt.hashSync('Admin@123', 10);
   const farmerHash = bcrypt.hashSync('Farmer@123', 10);
   const customerHash = bcrypt.hashSync('Customer@123', 10);
 
   // 1 Admin
-  insertUser.run(
+  await executeSql(insertUserSql, [
     'Karnataka Market Admin',
     'admin@farmermarket.com',
     adminHash,
     'ADMIN',
     '+91 80 2221 4455',
     'Bengaluru Urban',
-    'KR Market Circle'
-  );
+    'KR Market Circle',
+  ]);
 
   // 5 Farmers across Karnataka
-  const farmerIds: number[] = [];
   const farmers = [
     {
       name: 'Ramesh Gowda',
@@ -80,13 +80,16 @@ export function seedDatabaseIfEmpty(): void {
     },
   ];
 
-  for (const f of farmers) {
-    const res = insertUser.run(f.name, f.email, farmerHash, 'FARMER', f.phone, f.district, f.village);
-    farmerIds.push(Number(res.lastInsertRowid));
-  }
+  const farmerRes = await db.batch(
+    farmers.map((f) => ({
+      sql: insertUserSql,
+      args: [f.name, f.email, farmerHash, 'FARMER', f.phone, f.district, f.village],
+    })),
+    'write'
+  );
+  const farmerIds = farmerRes.map((r) => Number(r.lastInsertRowid));
 
   // 3 Customers
-  const customerIds: number[] = [];
   const customers = [
     {
       name: 'Ananya Rao',
@@ -111,18 +114,22 @@ export function seedDatabaseIfEmpty(): void {
     },
   ];
 
-  for (const c of customers) {
-    const res = insertUser.run(c.name, c.email, customerHash, 'CUSTOMER', c.phone, c.district, c.village);
-    customerIds.push(Number(res.lastInsertRowid));
-  }
+  const customerRes = await db.batch(
+    customers.map((c) => ({
+      sql: insertUserSql,
+      args: [c.name, c.email, customerHash, 'CUSTOMER', c.phone, c.district, c.village],
+    })),
+    'write'
+  );
+  const customerIds = customerRes.map((r) => Number(r.lastInsertRowid));
 
   // 28 Seeded Crops across Karnataka districts
-  const insertCrop = db.prepare(`
+  const insertCropSql = `
     INSERT INTO crops (
       farmer_id, crop_name, crop_name_kn, category, quantity, unit, price,
       district, village, latitude, longitude, harvest_date, status, description, image_url
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  `;
 
   const cropsData = [
     [0, 'Nati Tomato', 'ನಾಟಿ ಟೊಮೆಟೊ', 'Vegetables', 420, 'kg', 24, 'Kolar', 'Malur', '2026-12-01', 'AVAILABLE', 'Sun-ripened Malur Nati tomatoes harvested at dawn.'],
@@ -155,36 +162,41 @@ export function seedDatabaseIfEmpty(): void {
     [4, 'Udupi Mattu Gulla Brinjal', 'ಮಟ್ಟು ಗುಳ್ಳ ಬದನೆ', 'Vegetables', 90, 'kg', 78, 'Udupi', 'Kaup', '2026-12-02', 'LOW_STOCK', 'GI-tagged coastal green Mattu Gulla brinjal.'],
   ] as const;
 
-  for (const row of cropsData) {
+  const cropStatements: InStatement[] = cropsData.map((row) => {
     const [farmerIdx, name, nameKn, cat, qty, unit, price, district, village, harvestDate, status, desc] = row;
     const coords = KARNATAKA_DISTRICTS[district] || { lat: 12.9716, lng: 77.5946 };
-    // Subtle deterministic offset per village so distance sorting is realistic
     const latOffset = ((name.length % 7) - 3) * 0.025;
     const lngOffset = ((village.length % 7) - 3) * 0.025;
-    insertCrop.run(
-      farmerIds[farmerIdx],
-      name,
-      nameKn,
-      cat,
-      qty,
-      unit,
-      price,
-      district,
-      village,
-      Number((coords.lat + latOffset).toFixed(4)),
-      Number((coords.lng + lngOffset).toFixed(4)),
-      harvestDate,
-      status,
-      desc,
-      getImageForCategory(cat)
-    );
-  }
+    return {
+      sql: insertCropSql,
+      args: [
+        farmerIds[farmerIdx],
+        name,
+        nameKn,
+        cat,
+        qty,
+        unit,
+        price,
+        district,
+        village,
+        Number((coords.lat + latOffset).toFixed(4)),
+        Number((coords.lng + lngOffset).toFixed(4)),
+        harvestDate,
+        status,
+        desc,
+        getImageForCategory(cat),
+      ],
+    };
+  });
+
+  const cropRes = await db.batch(cropStatements, 'write');
+  const cropIds = cropRes.map((r) => Number(r.lastInsertRowid));
 
   // 12 Karnataka APMC & Local Markets
-  const insertMarket = db.prepare(`
+  const insertMarketSql = `
     INSERT INTO markets (name, name_kn, address, district, market_days, hours, phone, latitude, longitude, maps_url)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  `;
 
   const marketsData = [
     ['Yeshwanthpur APMC Market', 'ಯಶವಂತಪುರ ಎಪಿಎಂಸಿ ಮಾರುಕಟ್ಟೆ', 'APMC Yard, Tumkur Road, Yeshwanthpur, Bengaluru 560022', 'Bengaluru Urban', 'Mon - Sat', '05:30 AM - 07:30 PM', '+91 80 2337 1451', 13.0285, 77.5409],
@@ -201,32 +213,37 @@ export function seedDatabaseIfEmpty(): void {
     ['Kalaburagi Tur Dal APMC', 'ಕಲಬುರಗಿ ತೊಗರಿ ಎಪಿಎಂಸಿ', 'Nehru Gunj, APMC Yard, Kalaburagi 585104', 'Kalaburagi', 'Mon - Sat', '07:00 AM - 05:30 PM', '+91 8472 221 633', 17.3401, 76.8414],
   ] as const;
 
-  const marketIds: number[] = [];
-  for (const m of marketsData) {
-    const [name, nameKn, address, district, days, hours, phone, lat, lng] = m;
-    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
-    const res = insertMarket.run(name, nameKn, address, district, days, hours, phone, lat, lng, mapsUrl);
-    marketIds.push(Number(res.lastInsertRowid));
-  }
+  const marketRes = await db.batch(
+    marketsData.map((m) => {
+      const [name, nameKn, address, district, days, hours, phone, lat, lng] = m;
+      const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+      return {
+        sql: insertMarketSql,
+        args: [name, nameKn, address, district, days, hours, phone, lat, lng, mapsUrl],
+      };
+    }),
+    'write'
+  );
+  const marketIds = marketRes.map((r) => Number(r.lastInsertRowid));
 
   // 72 Market Price Records (9 staple crops x 8 markets each = 72 records)
-  const insertPrice = db.prepare(`
+  const insertPriceSql = `
     INSERT INTO market_prices (market_id, crop_name, category, min_price, max_price, modal_price, unit, recorded_date)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  `;
 
   const priceMatrix: Array<{
     crop: string;
     category: string;
     unit: string;
-    entries: Array<[number, number, number, number]>; // [marketIndex, min, max, modal]
+    entries: Array<[number, number, number, number]>;
   }> = [
     {
       crop: 'Tomato',
       category: 'Vegetables',
       unit: 'kg',
       entries: [
-        [1, 14, 22, 18], // Kolar cheapest
+        [1, 14, 22, 18],
         [3, 18, 25, 21],
         [2, 20, 28, 24],
         [0, 22, 32, 27],
@@ -241,7 +258,7 @@ export function seedDatabaseIfEmpty(): void {
       category: 'Vegetables',
       unit: 'kg',
       entries: [
-        [10, 24, 32, 28], // Davanagere cheapest
+        [10, 24, 32, 28],
         [6, 26, 35, 30],
         [7, 27, 36, 31],
         [5, 25, 33, 29],
@@ -256,7 +273,7 @@ export function seedDatabaseIfEmpty(): void {
       category: 'Vegetables',
       unit: 'kg',
       entries: [
-        [4, 21, 28, 24], // Hassan cheapest
+        [4, 21, 28, 24],
         [3, 24, 31, 27],
         [2, 25, 32, 28],
         [0, 27, 36, 31],
@@ -271,7 +288,7 @@ export function seedDatabaseIfEmpty(): void {
       category: 'Grains & Millets',
       unit: 'quintal',
       entries: [
-        [3, 3550, 3950, 3750], // Mandya cheapest
+        [3, 3550, 3950, 3750],
         [9, 3600, 4050, 3820],
         [4, 3650, 4100, 3880],
         [2, 3700, 4150, 3920],
@@ -286,7 +303,7 @@ export function seedDatabaseIfEmpty(): void {
       category: 'Grains & Millets',
       unit: 'quintal',
       entries: [
-        [10, 4900, 5500, 5200], // Davanagere cheapest
+        [10, 4900, 5500, 5200],
         [8, 5000, 5600, 5300],
         [3, 5150, 5750, 5450],
         [2, 5200, 5800, 5500],
@@ -301,7 +318,7 @@ export function seedDatabaseIfEmpty(): void {
       category: 'Pulses',
       unit: 'kg',
       entries: [
-        [11, 114, 130, 122], // Kalaburagi cheapest
+        [11, 114, 130, 122],
         [6, 122, 138, 130],
         [7, 124, 140, 132],
         [10, 120, 136, 128],
@@ -316,7 +333,7 @@ export function seedDatabaseIfEmpty(): void {
       category: 'Spices & Coffee',
       unit: 'kg',
       entries: [
-        [5, 250, 320, 280], // Byadagi cheapest
+        [5, 250, 320, 280],
         [6, 270, 340, 305],
         [10, 275, 345, 310],
         [7, 285, 355, 320],
@@ -331,7 +348,7 @@ export function seedDatabaseIfEmpty(): void {
       category: 'Fruits',
       unit: 'kg',
       entries: [
-        [2, 48, 62, 55], // Mysuru cheapest
+        [2, 48, 62, 55],
         [3, 50, 64, 57],
         [4, 52, 66, 59],
         [0, 58, 76, 67],
@@ -346,7 +363,7 @@ export function seedDatabaseIfEmpty(): void {
       category: 'Vegetables',
       unit: 'kg',
       entries: [
-        [1, 36, 48, 42], // Kolar cheapest
+        [1, 36, 48, 42],
         [5, 38, 50, 44],
         [10, 40, 52, 46],
         [3, 42, 54, 48],
@@ -358,23 +375,29 @@ export function seedDatabaseIfEmpty(): void {
     },
   ];
 
+  const priceStatements: InStatement[] = [];
   for (const group of priceMatrix) {
     for (const [mIdx, minP, maxP, modalP] of group.entries) {
-      insertPrice.run(
-        marketIds[mIdx],
-        group.crop,
-        group.category,
-        minP,
-        maxP,
-        modalP,
-        group.unit,
-        '2026-12-03'
-      );
+      priceStatements.push({
+        sql: insertPriceSql,
+        args: [marketIds[mIdx], group.crop, group.category, minP, maxP, modalP, group.unit, '2026-12-03'],
+      });
     }
   }
+  await db.batch(priceStatements, 'write');
 
-  // Seed 2 initial favourites for the first customer so customer experience feels alive
-  const insertFav = db.prepare('INSERT OR IGNORE INTO favourites (customer_id, crop_id) VALUES (?, ?)');
-  insertFav.run(customerIds[0], 1);
-  insertFav.run(customerIds[0], 8);
+  // Seed 2 initial favourites for the first customer
+  await db.batch(
+    [
+      {
+        sql: 'INSERT OR IGNORE INTO favourites (customer_id, crop_id) VALUES (?, ?)',
+        args: [customerIds[0], cropIds[0]],
+      },
+      {
+        sql: 'INSERT OR IGNORE INTO favourites (customer_id, crop_id) VALUES (?, ?)',
+        args: [customerIds[0], cropIds[7]],
+      },
+    ],
+    'write'
+  );
 }
