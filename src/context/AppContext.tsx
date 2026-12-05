@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { TRANSLATIONS } from '../i18n/translations.ts';
+import { translateServerError, TRANSLATIONS } from '../i18n/translations.ts';
 import type { AppView, DistrictCoord, Language, User } from '../types.ts';
 
 interface LocationState {
@@ -14,19 +14,34 @@ interface ToastMessage {
   type: 'success' | 'error';
 }
 
+interface NavigateOptions {
+  cropId?: number;
+  search?: string;
+  district?: string;
+  category?: string;
+  compareCrop?: string;
+  replace?: boolean;
+}
+
 interface AppContextValue {
   lang: Language;
   setLang: (lang: Language) => void;
   t: (key: string) => string;
   user: User | null;
   authLoading: boolean;
+  adminNeedsSetup: boolean;
+  requiresSetupToken: boolean;
+  refreshAuthStatus: () => Promise<void>;
   loginWithPayload: (user: User, token: string) => void;
+  updateSessionUser: (nextUser: User) => void;
+  newInquiryCount: number;
+  refreshInquiryCount: () => Promise<void>;
   logout: () => Promise<void>;
   apiFetch: <T>(url: string, options?: RequestInit) => Promise<T>;
   view: AppView;
   selectedCropId: number | null;
-  searchPreset: { search: string; district: string };
-  navigate: (nextView: AppView, opts?: { cropId?: number; search?: string; district?: string }) => void;
+  searchPreset: { search: string; district: string; category: string; compareCrop: string };
+  navigate: (nextView: AppView, opts?: NavigateOptions) => void;
   location: LocationState;
   setManualLocation: (lat: number, lng: number, label: string) => void;
   clearLocation: () => void;
@@ -37,22 +52,87 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+function parseRouteFromPath(pathname: string): { view: AppView; cropId: number | null } {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/') return { view: 'home', cropId: null };
+  if (clean === '/crops') return { view: 'crops', cropId: null };
+  const cropMatch = /^\/crops\/(\d+)$/.exec(clean);
+  if (cropMatch) return { view: 'crop-detail', cropId: Number(cropMatch[1]) };
+  if (clean === '/compare') return { view: 'compare', cropId: null };
+  if (clean === '/markets') return { view: 'markets', cropId: null };
+  if (clean === '/favourites') return { view: 'favourites', cropId: null };
+  if (clean === '/farmer' || clean.startsWith('/farmer/')) return { view: 'farmer-dashboard', cropId: null };
+  if (clean === '/admin' || clean.startsWith('/admin/')) return { view: 'admin-dashboard', cropId: null };
+  if (clean === '/profile') return { view: 'profile', cropId: null };
+  if (clean === '/login') return { view: 'login', cropId: null };
+  if (clean === '/register') return { view: 'register', cropId: null };
+  if (clean === '/403') return { view: 'forbidden', cropId: null };
+  if (clean === '/500') return { view: 'server-error', cropId: null };
+  return { view: 'not-found', cropId: null };
+}
+
+function buildPathForView(nextView: AppView, cropId?: number | null): string {
+  switch (nextView) {
+    case 'home':
+      return '/';
+    case 'crops':
+      return '/crops';
+    case 'crop-detail':
+      return cropId ? `/crops/${cropId}` : '/crops';
+    case 'compare':
+      return '/compare';
+    case 'markets':
+      return '/markets';
+    case 'favourites':
+      return '/favourites';
+    case 'farmer-dashboard':
+      return '/farmer';
+    case 'admin-dashboard':
+      return '/admin';
+    case 'profile':
+      return '/profile';
+    case 'login':
+      return '/login';
+    case 'register':
+      return '/register';
+    case 'forbidden':
+      return '/403';
+    case 'server-error':
+      return '/500';
+    case 'not-found':
+      return '/404';
+  }
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialRoute = parseRouteFromPath(window.location.pathname);
+
   const [lang, setLangState] = useState<Language>('en');
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [adminNeedsSetup, setAdminNeedsSetup] = useState(false);
+  const [requiresSetupToken, setRequiresSetupToken] = useState(false);
 
-  const [view, setView] = useState<AppView>('home');
-  const [selectedCropId, setSelectedCropId] = useState<number | null>(null);
-  const [searchPreset, setSearchPreset] = useState<{ search: string; district: string }>({
+  const [view, setView] = useState<AppView>(initialRoute.view);
+  const [selectedCropId, setSelectedCropId] = useState<number | null>(initialRoute.cropId);
+  const urlCompareCrop = new URLSearchParams(window.location.search).get('crop') || '';
+  const [searchPreset, setSearchPreset] = useState<{
+    search: string;
+    district: string;
+    category: string;
+    compareCrop: string;
+  }>({
     search: '',
     district: 'ALL',
+    category: 'ALL',
+    compareCrop: urlCompareCrop,
   });
 
   const [location, setLocation] = useState<LocationState>({ lat: null, lng: null, label: '' });
   const [districts, setDistricts] = useState<DistrictCoord[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [newInquiryCount, setNewInquiryCount] = useState(0);
 
   const notify = useCallback((text: string, type: 'success' | 'error' = 'success') => {
     const id = Date.now() + Math.random();
@@ -93,24 +173,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || `Request failed (${res.status})`);
+        const msg = translateServerError(data.code, data.error || `Request failed (${res.status})`, lang);
+        throw new Error(msg);
       }
       return data as T;
     },
-    [token]
+    [lang, token]
   );
+
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const statusRes = await fetch('/api/auth/status').then((r) => r.json());
+      setAdminNeedsSetup(Boolean(statusRes?.adminNeedsSetup));
+      setRequiresSetupToken(Boolean(statusRes?.requiresSetupToken));
+    } catch {
+      // Ignore startup hiccup
+    }
+  }, []);
+
+  const refreshInquiryCount = useCallback(async () => {
+    if (!user || user.role !== 'FARMER') {
+      setNewInquiryCount(0);
+      return;
+    }
+    try {
+      const res = await apiFetch<{ inquiries: Array<{ status: string }> }>('/api/farmer/inquiries');
+      const count = Array.isArray(res?.inquiries)
+        ? res.inquiries.filter((item) => item.status === 'New').length
+        : 0;
+      setNewInquiryCount(count);
+    } catch {
+      setNewInquiryCount(0);
+    }
+  }, [apiFetch, user]);
+
+  useEffect(() => {
+    if (user?.role === 'FARMER') {
+      refreshInquiryCount();
+    } else {
+      setNewInquiryCount(0);
+    }
+  }, [refreshInquiryCount, user]);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const [meRes, distRes] = await Promise.all([
+        const [meRes, distRes, statusRes] = await Promise.all([
           fetch('/api/auth/me', { credentials: 'include' }).then((r) => r.json()),
           fetch('/api/meta/districts').then((r) => r.json()),
+          fetch('/api/auth/status').then((r) => r.json()),
         ]);
         if (!mounted) return;
         if (meRes?.user) setUser(meRes.user);
         if (distRes?.districts) setDistricts(distRes.districts);
+        if (statusRes) {
+          setAdminNeedsSetup(Boolean(statusRes.adminNeedsSetup));
+          setRequiresSetupToken(Boolean(statusRes.requiresSetupToken));
+        }
       } catch {
         // Ignore startup network hiccup
       } finally {
@@ -122,9 +242,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseRouteFromPath(window.location.pathname);
+      setView(parsed.view);
+      setSelectedCropId(parsed.cropId);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = useCallback(
+    (nextView: AppView, opts?: NavigateOptions) => {
+      const nextCropId = opts?.cropId !== undefined ? opts.cropId : selectedCropId;
+      if (opts?.cropId !== undefined) setSelectedCropId(opts.cropId);
+      if (
+        opts?.search !== undefined ||
+        opts?.district !== undefined ||
+        opts?.category !== undefined ||
+        opts?.compareCrop !== undefined
+      ) {
+        setSearchPreset((prev) => ({
+          search: opts.search ?? prev.search,
+          district: opts.district ?? prev.district,
+          category: opts.category ?? prev.category,
+          compareCrop: opts.compareCrop ?? prev.compareCrop,
+        }));
+      }
+      setView(nextView);
+
+      let targetPath = buildPathForView(nextView, nextCropId);
+      if (nextView === 'compare' && opts?.compareCrop) {
+        targetPath = `/compare?crop=${encodeURIComponent(opts.compareCrop)}`;
+      }
+      if (window.location.pathname + window.location.search !== targetPath) {
+        if (opts?.replace) {
+          window.history.replaceState(null, '', targetPath);
+        } else {
+          window.history.pushState(null, '', targetPath);
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [selectedCropId]
+  );
+
   const loginWithPayload = useCallback((nextUser: User, nextToken: string) => {
     setUser(nextUser);
     setToken(nextToken);
+    if (nextUser.role === 'ADMIN') {
+      setAdminNeedsSetup(false);
+    }
+  }, []);
+
+  const updateSessionUser = useCallback((nextUser: User) => {
+    setUser(nextUser);
   }, []);
 
   const logout = useCallback(async () => {
@@ -135,23 +307,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setUser(null);
     setToken(null);
-    setView('home');
-  }, [apiFetch]);
-
-  const navigate = useCallback(
-    (nextView: AppView, opts?: { cropId?: number; search?: string; district?: string }) => {
-      if (opts?.cropId !== undefined) setSelectedCropId(opts.cropId);
-      if (opts?.search !== undefined || opts?.district !== undefined) {
-        setSearchPreset({
-          search: opts.search ?? '',
-          district: opts.district ?? 'ALL',
-        });
-      }
-      setView(nextView);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    },
-    []
-  );
+    setNewInquiryCount(0);
+    navigate('home', { replace: true });
+  }, [apiFetch, navigate]);
 
   const setManualLocation = useCallback((lat: number, lng: number, label: string) => {
     setLocation({ lat, lng, label });
@@ -200,7 +358,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         t,
         user,
         authLoading,
+        adminNeedsSetup,
+        requiresSetupToken,
+        refreshAuthStatus,
         loginWithPayload,
+        updateSessionUser,
+        newInquiryCount,
+        refreshInquiryCount,
         logout,
         apiFetch,
         view,

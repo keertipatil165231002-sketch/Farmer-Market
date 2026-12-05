@@ -19,7 +19,7 @@ export const CropsPage: React.FC = () => {
   const { lang, t, districts, searchPreset, location, apiFetch } = useApp();
 
   const [search, setSearch] = useState(searchPreset.search || '');
-  const [category, setCategory] = useState('ALL');
+  const [category, setCategory] = useState(searchPreset.category || 'ALL');
   const [district, setDistrict] = useState(searchPreset.district || 'ALL');
   const [maxPrice, setMaxPrice] = useState('');
   const [sort, setSort] = useState(location.lat !== null ? 'distance' : 'newest');
@@ -32,6 +32,7 @@ export const CropsPage: React.FC = () => {
 
   useEffect(() => {
     setSearch(searchPreset.search || '');
+    setCategory(searchPreset.category || 'ALL');
     setDistrict(searchPreset.district || 'ALL');
     setPage(1);
   }, [searchPreset]);
@@ -106,7 +107,7 @@ export const CropsPage: React.FC = () => {
                 setPage(1);
               }}
               placeholder={t('searchCropPlaceholder')}
-              className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#FAF7F0] border border-[#D7CEB8] text-sm min-h-[44px]"
+              className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm min-h-[44px]"
             />
           </div>
         </div>
@@ -119,7 +120,7 @@ export const CropsPage: React.FC = () => {
               setCategory(e.target.value);
               setPage(1);
             }}
-            className="w-full px-3 py-2.5 rounded-xl bg-[#FAF7F0] border border-[#D7CEB8] text-sm min-h-[44px]"
+            className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm min-h-[44px]"
           >
             <option value="ALL">{t('allCategories')}</option>
             {CATEGORIES.map((c) => (
@@ -138,7 +139,7 @@ export const CropsPage: React.FC = () => {
               setDistrict(e.target.value);
               setPage(1);
             }}
-            className="w-full px-3 py-2.5 rounded-xl bg-[#FAF7F0] border border-[#D7CEB8] text-sm min-h-[44px]"
+            className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm min-h-[44px]"
           >
             <option value="ALL">{t('allDistricts')}</option>
             {districts.map((d) => (
@@ -160,7 +161,7 @@ export const CropsPage: React.FC = () => {
               setPage(1);
             }}
             placeholder="e.g. 150"
-            className="w-full px-3 py-2.5 rounded-xl bg-[#FAF7F0] border border-[#D7CEB8] text-sm font-mono tabular-nums min-h-[44px]"
+            className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm font-mono tabular-nums min-h-[44px]"
           />
         </div>
 
@@ -172,7 +173,7 @@ export const CropsPage: React.FC = () => {
               setSort(e.target.value);
               setPage(1);
             }}
-            className="w-full px-3 py-2.5 rounded-xl bg-[#FAF7F0] border border-[#D7CEB8] text-sm min-h-[44px]"
+            className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm min-h-[44px]"
           >
             <option value="newest">{t('sortNewest')}</option>
             <option value="price_asc">{t('sortPriceLow')}</option>

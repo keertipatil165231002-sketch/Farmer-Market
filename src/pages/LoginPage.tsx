@@ -1,27 +1,46 @@
 import React, { useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import type { User } from '../types.ts';
 
 export const LoginPage: React.FC = () => {
-  const { t, apiFetch, loginWithPayload, navigate, notify } = useApp();
+  const { t, apiFetch, loginWithPayload, navigate, notify, adminNeedsSetup, requiresSetupToken, refreshAuthStatus } =
+    useApp();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const performLogin = async (loginEmail: string, loginPass: string) => {
+  // First-time Admin setup state (shown only when ADMIN_PASSWORD env var is unset and admin is unclaimed)
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupToken, setSetupToken] = useState('');
+  const [setupError, setSetupError] = useState('');
+  const [settingUp, setSettingUp] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError('');
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError(t('valEmailInvalid'));
+      return;
+    }
+    if (!password) {
+      setError(t('valPasswordMin'));
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await apiFetch<{ user: User; token: string }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: loginEmail, password: loginPass }),
+        body: JSON.stringify({ email: trimmedEmail, password }),
       });
       loginWithPayload(res.user, res.token);
       notify(`${t('signIn')}: ${res.user.name}`);
-      if (res.user.role === 'FARMER') navigate('farmer-dashboard');
-      else if (res.user.role === 'ADMIN') navigate('admin-dashboard');
-      else navigate('crops');
+      if (res.user.role === 'FARMER') navigate('farmer-dashboard', { replace: true });
+      else if (res.user.role === 'ADMIN') navigate('admin-dashboard', { replace: true });
+      else navigate('crops', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {
@@ -29,13 +48,35 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleAdminSetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    performLogin(email, password);
+    setSetupError('');
+    if (setupPassword.length < 8) {
+      setSetupError(t('valAdminPasswordMin'));
+      return;
+    }
+    setSettingUp(true);
+    try {
+      const res = await apiFetch<{ user: User; token: string }>('/api/auth/admin-setup', {
+        method: 'POST',
+        body: JSON.stringify({
+          password: setupPassword,
+          ...(requiresSetupToken ? { setupToken: setupToken.trim() } : {}),
+        }),
+      });
+      loginWithPayload(res.user, res.token);
+      await refreshAuthStatus();
+      notify(t('adminSetupSuccess'));
+      navigate('admin-dashboard', { replace: true });
+    } catch (err) {
+      setSetupError(err instanceof Error ? err.message : t('errorGeneric'));
+    } finally {
+      setSettingUp(false);
+    }
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 sm:px-6 pt-10">
+    <div className="max-w-lg mx-auto px-4 sm:px-6 pt-10 space-y-6">
       <div className="bg-white rounded-3xl border border-[#E5DEC9] p-6 sm:p-8 shadow-xs">
         <h1 className="text-2xl sm:text-3xl font-bold text-[#2A211B]">{t('loginTitle')}</h1>
         <p className="text-sm text-[#5A4A42] mt-1.5">{t('loginSubtitle')}</p>
@@ -46,7 +87,7 @@ export const LoginPage: React.FC = () => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
           <div>
             <label htmlFor="login-email" className="block text-sm font-semibold text-[#2A211B] mb-1.5">
               {t('emailLabel')}
@@ -57,8 +98,8 @@ export const LoginPage: React.FC = () => {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@farmermarket.com"
-              className="w-full px-4 py-3 rounded-xl bg-[#FAF7F0] border border-[#D7CEB8] text-sm min-h-[48px]"
+              placeholder="name@example.com"
+              className="w-full px-4 py-3 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm min-h-[48px]"
             />
           </div>
 
@@ -73,7 +114,7 @@ export const LoginPage: React.FC = () => {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••"
-              className="w-full px-4 py-3 rounded-xl bg-[#FAF7F0] border border-[#D7CEB8] text-sm min-h-[48px]"
+              className="w-full px-4 py-3 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm min-h-[48px]"
             />
           </div>
 
@@ -96,41 +137,59 @@ export const LoginPage: React.FC = () => {
             {t('createAccountLink')}
           </button>
         </p>
-
-        {/* Demo Login Quick Buttons */}
-        <div className="mt-7 pt-6 border-t border-[#F0EAE0] space-y-2.5">
-          <p className="text-xs font-bold text-[#6D4C41] uppercase tracking-wider">{t('demoAccountsTitle')}</p>
-          <div className="grid grid-cols-1 gap-2">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => performLogin('ramesh.gowda@farmermarket.com', 'Farmer@123')}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#E8F5E9] text-[#1B5E20] text-sm font-semibold hover:bg-[#C8E6C9] text-left flex items-center justify-between cursor-pointer"
-            >
-              <span>{t('demoFarmer')}</span>
-              <span className="font-mono text-xs">Farmer@123</span>
-            </button>
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => performLogin('ananya.rao@farmermarket.com', 'Customer@123')}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#F3EFE4] text-[#4A3B34] text-sm font-semibold hover:bg-[#E5DEC9] text-left flex items-center justify-between cursor-pointer"
-            >
-              <span>{t('demoCustomer')}</span>
-              <span className="font-mono text-xs">Customer@123</span>
-            </button>
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => performLogin('admin@farmermarket.com', 'Admin@123')}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#EFECE3] text-[#2A211B] text-sm font-semibold hover:bg-[#E0D8C3] text-left flex items-center justify-between cursor-pointer"
-            >
-              <span>{t('demoAdmin')}</span>
-              <span className="font-mono text-xs">Admin@123</span>
-            </button>
-          </div>
-        </div>
       </div>
+
+      {adminNeedsSetup && (
+        <div className="bg-white rounded-3xl border border-[#2E7D32]/35 p-6 sm:p-8 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#E8F5E9] text-[#2E7D32] flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-[#2A211B]">{t('adminSetupTitle')}</h2>
+              <p className="text-sm text-[#5A4A42] mt-1">{t('adminSetupSubtitle')}</p>
+            </div>
+          </div>
+
+          {setupError && (
+            <div className="mt-4 p-3 rounded-xl bg-[#FFF5F5] border border-[#DC2626]/30 text-sm text-[#991B1B] font-medium">
+              {setupError}
+            </div>
+          )}
+
+          <form onSubmit={handleAdminSetup} noValidate className="mt-4 space-y-3">
+            {requiresSetupToken && (
+              <div>
+                <label className="block text-xs font-semibold text-[#2A211B] mb-1">{t('setupTokenLabel')}</label>
+                <input
+                  type="password"
+                  required
+                  value={setupToken}
+                  onChange={(e) => setSetupToken(e.target.value)}
+                  placeholder={t('setupTokenPlaceholder')}
+                  className="w-full px-4 py-3 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm min-h-[48px]"
+                />
+              </div>
+            )}
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={setupPassword}
+              onChange={(e) => setSetupPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full px-4 py-3 rounded-xl bg-[#FAF8F2] border border-[#D7CEB8] text-sm min-h-[48px]"
+            />
+            <button
+              type="submit"
+              disabled={settingUp}
+              className="w-full py-3 rounded-xl bg-[#6D4C41] text-white font-semibold text-sm hover:bg-[#5A3D33] transition-colors disabled:opacity-60 min-h-[48px] cursor-pointer"
+            >
+              {settingUp ? t('loadingText') : t('adminSetupBtn')}
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

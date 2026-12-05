@@ -87,6 +87,7 @@ export interface MarketPriceRecord {
   modal_price: number;
   unit: string;
   recorded_date: string;
+  is_live?: number;
   market_name?: string;
   market_name_kn?: string;
   district?: string;
@@ -95,3 +96,29 @@ export interface MarketPriceRecord {
   maps_url?: string;
   distance_km?: number | null;
 }
+
+export type InquiryStatus = 'New' | 'Contacted' | 'Closed';
+
+export interface InquiryRecord {
+  id: number;
+  crop_id: number;
+  farmer_id: number;
+  buyer_user_id: number | null;
+  buyer_name: string;
+  buyer_phone: string;
+  needed_quantity: number;
+  message: string;
+  status: InquiryStatus;
+  created_at: string;
+  crop_name?: string;
+  crop_name_kn?: string;
+  crop_unit?: CropUnit;
+}
+
+export interface PriceTrendPoint {
+  recorded_date: string;
+  avg_modal_price: number;
+  min_price: number;
+  max_price: number;
+}
+

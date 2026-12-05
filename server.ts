@@ -3,6 +3,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
+import { maybeAutoSyncApmcOnStartup } from './server/apmcSync.ts';
 import { initDatabase, isTurso } from './server/db.ts';
 import { apiRouter } from './server/routes.ts';
 import { seedDatabaseIfEmpty } from './server/seed.ts';
@@ -10,6 +11,7 @@ import { seedDatabaseIfEmpty } from './server/seed.ts';
 async function startServer() {
   await initDatabase();
   await seedDatabaseIfEmpty();
+  void maybeAutoSyncApmcOnStartup();
 
   const app = express();
   const httpServer = http.createServer(app);
@@ -18,7 +20,12 @@ async function startServer() {
 
   app.use('/api', apiRouter);
 
-  // Centralized API error handler
+  // JSON 404 fallback for unmatched API endpoints
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
+
+  // Centralized API error handler (never leaks stack traces)
   app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
     console.error('[API Error]', err);
     res.status(500).json({ error: 'Internal server error' });

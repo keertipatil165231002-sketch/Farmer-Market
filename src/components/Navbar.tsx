@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { Menu, User as UserIcon, X } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import type { AppView } from '../types.ts';
 
 export const Navbar: React.FC = () => {
-  const { lang, setLang, t, user, logout, view, navigate } = useApp();
+  const { lang, setLang, t, user, newInquiryCount, logout, view, navigate } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const navItems: Array<{ id: AppView; label: string }> = [
@@ -28,7 +28,7 @@ export const Navbar: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-[#FAF7F0]/95 backdrop-blur border-b border-[#E5DEC9]">
+    <header className="sticky top-0 z-40 bg-[#FAF8F2]/95 backdrop-blur border-b border-[#E5DEC9]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
@@ -43,18 +43,24 @@ export const Navbar: React.FC = () => {
         <nav className="hidden md:flex items-center gap-6">
           {navItems.map((item) => {
             const active = view === item.id || (item.id === 'crops' && view === 'crop-detail');
+            const showBadge = item.id === 'farmer-dashboard' && newInquiryCount > 0;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => handleNav(item.id)}
-                className={`text-sm font-medium whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer border-b-2 ${
+                className={`text-sm font-medium whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer border-b-2 inline-flex items-center gap-1.5 ${
                   active
                     ? 'text-[#2E7D32] border-[#2E7D32]'
                     : 'text-[#5A4A42] border-transparent hover:text-[#2E7D32]'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {showBadge && (
+                  <span className="bg-[#B91C1C] text-white rounded-md px-1.5 py-0.5 text-[11px] font-mono leading-none tabular-nums">
+                    {newInquiryCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -88,13 +94,27 @@ export const Navbar: React.FC = () => {
           </div>
 
           {user ? (
-            <button
-              type="button"
-              onClick={logout}
-              className="px-4 py-2 text-sm font-semibold rounded-xl border border-[#6D4C41]/30 text-[#6D4C41] hover:bg-[#6D4C41] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {t('signOut')}
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleNav('profile')}
+                className={`px-3 py-2 text-sm font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
+                  view === 'profile'
+                    ? 'bg-[#E8F5E9] border-[#2E7D32] text-[#1B5E20]'
+                    : 'border-[#D7CEB8] text-[#2A211B] hover:bg-[#EFECE3]'
+                }`}
+              >
+                <UserIcon className="w-4 h-4 text-[#2E7D32]" />
+                <span>{user.name.split(' ')[0] || t('navProfile')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                className="px-4 py-2 text-sm font-semibold rounded-xl border border-[#6D4C41]/30 text-[#6D4C41] hover:bg-[#6D4C41] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {t('signOut')}
+              </button>
+            </div>
           ) : (
             <button
               type="button"
@@ -128,31 +148,49 @@ export const Navbar: React.FC = () => {
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-[#E5DEC9] bg-[#FAF7F0] px-4 py-4 space-y-2">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleNav(item.id)}
-              className={`w-full text-left px-4 py-3 rounded-xl text-base font-medium min-h-[44px] ${
-                view === item.id ? 'bg-[#E8F5E9] text-[#2E7D32]' : 'text-[#2A211B] hover:bg-[#EFECE3]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="md:hidden border-t border-[#E5DEC9] bg-[#FAF8F2] px-4 py-4 space-y-2">
+          {navItems.map((item) => {
+            const showBadge = item.id === 'farmer-dashboard' && newInquiryCount > 0;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNav(item.id)}
+                className={`w-full text-left px-4 py-3 rounded-xl text-base font-medium min-h-[44px] flex items-center justify-between ${
+                  view === item.id ? 'bg-[#E8F5E9] text-[#2E7D32]' : 'text-[#2A211B] hover:bg-[#EFECE3]'
+                }`}
+              >
+                <span>{item.label}</span>
+                {showBadge && (
+                  <span className="bg-[#B91C1C] text-white rounded-md px-1.5 py-0.5 text-xs font-mono leading-none tabular-nums">
+                    {newInquiryCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
           <div className="pt-2 border-t border-[#E5DEC9] flex gap-2">
             {user ? (
-              <button
-                type="button"
-                onClick={() => {
-                  logout();
-                  setMobileOpen(false);
-                }}
-                className="w-full py-3 rounded-xl border border-[#6D4C41]/40 text-[#6D4C41] font-semibold"
-              >
-                {t('signOut')} ({user.name})
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleNav('profile')}
+                  className="flex-1 py-3 rounded-xl border border-[#2E7D32]/40 text-[#2E7D32] font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <UserIcon className="w-4 h-4" />
+                  {t('navProfile')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    logout();
+                    setMobileOpen(false);
+                  }}
+                  className="flex-1 py-3 rounded-xl border border-[#6D4C41]/40 text-[#6D4C41] font-semibold"
+                >
+                  {t('signOut')}
+                </button>
+              </>
             ) : (
               <>
                 <button

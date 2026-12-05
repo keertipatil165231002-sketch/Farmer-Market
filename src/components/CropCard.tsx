@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { CheckCircle2, AlertTriangle, XCircle, Heart, MapPin, Sprout } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, XCircle, Heart, MapPin } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { translateCategory, translateDistrict, translateStatus, translateUnit } from '../i18n/translations.ts';
 import type { Crop } from '../types.ts';
+import { isDisplayableImageUrl } from '../utils/validation.ts';
+import { CategoryIconPlaceholder } from './CategoryIconPlaceholder.tsx';
 
 interface CropCardProps {
   crop: Crop;
@@ -55,25 +57,28 @@ export const CropCard: React.FC<CropCardProps> = ({ crop, onFavouriteChange }) =
 
   const primaryTitle = lang === 'kn' && crop.crop_name_kn ? crop.crop_name_kn : crop.crop_name;
   const secondaryTitle = lang === 'kn' ? crop.crop_name : crop.crop_name_kn;
+  const showImage = !imgError && isDisplayableImageUrl(crop.image_url);
 
   return (
     <article className="bg-white rounded-2xl border border-[#E5DEC9] overflow-hidden flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-md">
       <div>
-        {/* 4:3 Image with fallback */}
+        {/* 4:3 Image or Category Icon Placeholder */}
         <div className="relative aspect-[4/3] bg-[#EFECE3] overflow-hidden">
-          {!imgError && crop.image_url ? (
+          {showImage ? (
             <img
               src={crop.image_url}
               alt={primaryTitle}
+              loading="lazy"
               referrerPolicy="no-referrer"
               onError={() => setImgError(true)}
               className="w-full h-full object-cover"
             />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#E8F5E9] to-[#F3EFE4] text-[#2E7D32] p-4 text-center">
-              <Sprout className="w-10 h-10 mb-2 opacity-80" />
-              <span className="text-sm font-semibold">{primaryTitle}</span>
-            </div>
+            <CategoryIconPlaceholder
+              category={crop.category}
+              title={primaryTitle}
+              subtitle={translateCategory(crop.category, lang)}
+            />
           )}
 
           <button
@@ -135,6 +140,28 @@ export const CropCard: React.FC<CropCardProps> = ({ crop, onFavouriteChange }) =
               </span>
             )}
           </div>
+
+          {/* Crisp APMC Fairness Benchmark Line */}
+          {crop.apmc_modal_price !== null &&
+            crop.apmc_modal_price !== undefined &&
+            crop.apmc_diff_pct !== null &&
+            crop.apmc_diff_pct !== undefined && (
+              <p
+                className={`mt-2 pt-2 border-t border-[#F7F3EA] text-xs font-medium font-mono tabular-nums ${
+                  crop.apmc_diff_pct <= -5
+                    ? 'text-[#1B5E20]'
+                    : crop.apmc_diff_pct >= 5
+                    ? 'text-[#6D4C41]'
+                    : 'text-[#5A4A42]'
+                }`}
+              >
+                {crop.apmc_diff_pct <= -5
+                  ? `${Math.abs(crop.apmc_diff_pct)}% ${t('belowApmcAvg')} (₹${crop.apmc_modal_price})`
+                  : crop.apmc_diff_pct >= 5
+                  ? `+${crop.apmc_diff_pct}% ${t('aboveApmcAvg')} (₹${crop.apmc_modal_price})`
+                  : `${t('matchesApmcAvg')} (₹${crop.apmc_modal_price})`}
+              </p>
+            )}
         </div>
       </div>
 

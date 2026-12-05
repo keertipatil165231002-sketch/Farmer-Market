@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { executeSql, queryOne } from './db.ts';
 import type { SafeUser, UserRecord, UserRole } from './types.ts';
 
@@ -32,14 +32,20 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
     const idx = part.indexOf('=');
     if (idx > 0) {
       const key = part.slice(0, idx).trim();
-      const val = decodeURIComponent(part.slice(idx + 1).trim());
-      result[key] = val;
+      try {
+        const val = decodeURIComponent(part.slice(idx + 1).trim());
+        result[key] = val;
+      } catch {
+        // Ignore malformed cookie segment
+      }
     }
   }
   return result;
 }
 
 export async function createSession(userId: number): Promise<string> {
+  // Prune expired sessions opportunistically
+  await executeSql("DELETE FROM sessions WHERE expires_at <= datetime('now')").catch(() => {});
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
   await executeSql('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)', [
@@ -93,6 +99,7 @@ export async function attachUser(
       return next();
     }
 
+    // Always read user & role directly from DB on every request
     const row = await queryOne<UserRecord>(
       `SELECT u.* FROM sessions s
        JOIN users u ON u.id = s.user_id
@@ -136,9 +143,57 @@ export function requireRole(...roles: UserRole[]) {
       return;
     }
     if (!roles.includes(req.user.role)) {
-      res.status(403).json({ error: 'You do not have permission to perform this action' });
+      res.status(403).json({ error: 'Access denied. You do not have permission to perform this action.' });
       return;
     }
+    next();
+  };
+}
+
+export async function isAdminNeedsSetup(): Promise<boolean> {
+  if (process.env.ADMIN_PASSWORD?.trim()) {
+    return false;
+  }
+  const admin = await queryOne<{ password_hash: string; admin_claimed?: number }>(
+    "SELECT password_hash, admin_claimed FROM users WHERE email = 'admin@farmermarket.com' AND role = 'ADMIN'"
+  );
+  if (!admin) return true;
+  return !admin.password_hash || Number(admin.admin_claimed ?? 0) === 0;
+}
+
+export function createRateLimiter(options: {
+  windowMs: number;
+  max: number;
+  message: string;
+}): RequestHandler {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+
+  return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    // Periodically clean up expired buckets
+    if (hits.size > 500) {
+      for (const [k, v] of hits.entries()) {
+        if (v.resetAt <= now) hits.delete(k);
+      }
+    }
+
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const current = hits.get(ip);
+
+    if (!current || current.resetAt <= now) {
+      hits.set(ip, { count: 1, resetAt: now + options.windowMs });
+      next();
+      return;
+    }
+
+    if (current.count >= options.max) {
+      const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({ error: options.message });
+      return;
+    }
+
+    current.count += 1;
     next();
   };
 }

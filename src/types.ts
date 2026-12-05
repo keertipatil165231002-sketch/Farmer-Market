@@ -11,6 +11,7 @@ export type CropCategory =
 
 export type CropUnit = 'kg' | 'quintal' | 'dozen' | 'bundle' | 'crate';
 export type CropStatus = 'AVAILABLE' | 'LOW_STOCK' | 'SOLD_OUT';
+export type InquiryStatus = 'New' | 'Contacted' | 'Closed';
 
 export interface User {
   id: number;
@@ -53,6 +54,27 @@ export interface Crop {
   farmer_email?: string;
   is_favourite?: boolean;
   distance_km?: number | null;
+  apmc_modal_price?: number | null;
+  apmc_diff_pct?: number | null;
+}
+
+export interface Inquiry {
+  id: number;
+  crop_id: number;
+  farmer_id: number;
+  buyer_user_id: number | null;
+  buyer_name: string;
+  buyer_phone: string;
+  needed_quantity: number;
+  message: string;
+  status: InquiryStatus;
+  created_at: string;
+  crop_name?: string;
+  crop_name_kn?: string;
+  crop_unit?: CropUnit;
+  crop_district?: string;
+  crop_village?: string;
+  farmer_name?: string;
 }
 
 export interface Market {
@@ -90,6 +112,29 @@ export interface MarketPriceComparison {
   distance_km: number | null;
 }
 
+export interface PriceTrendPoint {
+  recorded_date: string;
+  avg_modal_price: number;
+  min_price: number;
+  max_price: number;
+}
+
+export interface PriceRecommendation {
+  signal: 'GOOD_TO_SELL' | 'WAIT' | 'NORMAL';
+  todayAvg: number;
+  sevenDayAvg: number;
+  diffPct: number;
+  latestDate: string | null;
+}
+
+export interface FarmerPriceBenchmark {
+  count: number;
+  avgPrice: number;
+  minPrice: number;
+  maxPrice: number;
+  unit: string;
+}
+
 export interface AdminStats {
   totalUsers: number;
   totalFarmers: number;
@@ -98,6 +143,7 @@ export interface AdminStats {
   availableCrops: number;
   totalMarkets: number;
   totalPrices: number;
+  totalInquiries?: number;
 }
 
 export type AppView =
@@ -110,4 +156,8 @@ export type AppView =
   | 'farmer-dashboard'
   | 'admin-dashboard'
   | 'login'
-  | 'register';
+  | 'register'
+  | 'profile'
+  | 'forbidden'
+  | 'not-found'
+  | 'server-error';

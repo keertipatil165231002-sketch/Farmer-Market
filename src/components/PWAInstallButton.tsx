@@ -64,14 +64,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
                 type="button"
                 onClick={() => setShowGuide(false)}
                 aria-label="Close"
-                className="p-1.5 rounded-lg text-[#6D4C41] hover:bg-[#FAF7F0] cursor-pointer"
+                className="p-1.5 rounded-lg text-[#6D4C41] hover:bg-[#FAF8F2] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {isIOS ? (
-              <div className="bg-[#FAF7F0] rounded-xl p-4 text-sm text-[#2A211B] space-y-2 border border-[#E5DEC9]">
+              <div className="bg-[#FAF8F2] rounded-xl p-4 text-sm text-[#2A211B] space-y-2 border border-[#E5DEC9]">
                 <p className="font-semibold flex items-center gap-1.5 text-[#2E7D32]">
                   <Smartphone className="w-4 h-4" />
                   {lang === 'kn' ? 'iPhone / iPad (Safari):' : 'On iPhone / iPad (Safari):'}
@@ -88,7 +88,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
                 </p>
               </div>
             ) : (
-              <div className="bg-[#FAF7F0] rounded-xl p-4 text-sm text-[#2A211B] space-y-2 border border-[#E5DEC9]">
+              <div className="bg-[#FAF8F2] rounded-xl p-4 text-sm text-[#2A211B] space-y-2 border border-[#E5DEC9]">
                 <p className="font-semibold flex items-center gap-1.5 text-[#2E7D32]">
                   <Smartphone className="w-4 h-4" />
                   {lang === 'kn' ? 'Android / Desktop (Chrome / Edge):' : 'On Android / Desktop (Chrome / Edge):'}
